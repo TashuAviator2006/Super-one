@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Signal List Maker – Locked</title>
+  <style>
+    :root{--bg:#0b0e14; --card:#111827; --ink:#e5e7eb; --muted:#a5b4fc; --line:#1f2937; --pill:#0f172a}
+    html,body{height:100%} body{margin:0;font:15px/1.6 system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Arial;color:var(--ink);background:#0b0e14}
+    .wrap{max-width:900px;margin:24px auto;padding:0 16px}
+    .panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin:14px 0}
+    .ctrl{width:100%;padding:9px 10px;border-radius:10px;border:1px solid var(--line);background:#0f172a;color:#e5e7eb}
+    .btn{padding:9px 12px;border:none;border-radius:10px;cursor:pointer;font-weight:700;background:linear-gradient(90deg,#7c3aed,#06b6d4);color:#fff}
+    .hint{font-size:12px;color:#9ca3af;margin-top:6px}
+    .sheet{background:#111827;border:1px solid #1f2937;border-radius:14px;padding:14px}
+    .sig{padding:10px 0;border-bottom:1px dashed #374151}
+    .sig:last-child{border-bottom:0}
+    .badge{display:inline-flex;align-items:center;gap:8px;background:#0b1326;border:1px solid #213047;border-radius:999px;padding:6px 12px;margin-left:8px;color:#cbd5e1}
+    /* Gate */
+    .gate{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;z-index:50}
+    .gate .box{width:min(92vw,420px);background:#111827;border:1px solid #1f2937;border-radius:16px;padding:18px}
+  </style>
+</head>
+<body>
+  <!-- 🔐 PASSWORD GATE -->
+  <div id="gate" class="gate" style="display:flex">
+    <div class="box">
+      <h2 style="margin:0 0 8px;color:#c4b5fd">🔐 Enter Password</h2>
+      <div class="hint">Protected. Attempts left: <b id="left">3</b></div>
+      <input id="pw" class="ctrl" type="password" placeholder="Password" />
+      <div style="display:flex;gap:8px;margin-top:10px">
+        <button class="btn" id="login">Login</button>
+        <button class="btn" id="logout" style="background:#0f172a;border:1px solid #1f2937">Reset</button>
+      </div>
+      <div id="gateMsg" class="hint" style="margin-top:8px"></div>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <header style="display:flex;justify-content:space-between;align-items:center">
+      <div style="display:flex;align-items:center;gap:8px">
+        <h1 style="margin:0;color:#c4b5fd">Signal List Maker (Locked)</h1>
+        <div id="trialPill" class="badge" style="display:none"></div>
+        <div id="leftPill"  class="badge">🔸 Remaining today: <b id="remain">–</b></div>
+        <div id="coolPill"  class="badge" style="display:none"></div>
+      </div>
+      <div id="clock" style="padding:6px 10px;border:1px solid #1f2937;border-radius:10px;background:#0f172a;color:#cbd5e1">--:--</div>
+    </header>
+
+    <!-- Controls -->
+    <section class="panel">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <div>
+          <label>Recent rounds</label>
+          <textarea id="history" class="ctrl" placeholder="14:43 10.32x&#10;1.31x&#10;1.22x"></textarea>
+          <div class="hint">Use: <code>HH:MM 20.30x</code> or just <code>20.30x</code></div>
+        </div>
+        <div>
+          <label>Mode</label>
+          <select id="mode" class="ctrl">
+            <option value="fixed">🟣 Fixed/Gap</option>
+            <option value="mid">Mid 11–15x</option>
+            <option value="high">High 20–35x</option>
+          </select>
+          <label style="margin-top:8px">Signals</label>
+          <input id="count" class="ctrl" type="number" min="1" max="12" value="3" />
+        </div>
+      </div>
+
+      <div id="fgBox" style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:10px">
+        <div><label>Last HIGH ODD</label><input id="fgOdd" class="ctrl" value="36.90"></div>
+        <div><label>Last Time (HH:MM)</label><input id="fgTime" class="ctrl" value="13:52"></div>
+        <div><label>Fixed Pairs (m/m)</label><input id="fgPairs" class="ctrl" value="3/6,10/13,15/18,21/24,29/32,38/42,45/48,57/0"></div>
+      </div>
+
+      <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn" id="gen">Generate</button>
+        <button class="btn" id="clear" style="background:#0f172a;border:1px solid #1f2937">Clear</button>
+        <button class="btn" id="copy"  style="background:#0f172a;border:1px solid #1f2937">Copy</button>
+      </div>
+      <div class="hint">Shows Main time / Backup time clearly. Fixed/Gap uses min-gap + pair/between rule.</div>
+    </section>
+
+    <section class="sheet">
+      <div id="lastHighBar" style="display:none;margin-bottom:6px"></div>
+      <div id="sheet"></div>
+    </section>
+  </div>
+
+  <!-- ================== ENCRYPTED BLOB ================== -->
+  <script id="enc" type="application/octet-stream">
+REPLACE_HERE_BASE64
+  </script>
+
+  <script>
+    /*************** CONFIG + Trial/Usage ***************/
+    const ALLOWED_HOSTS = ['localhost','127.0.0.1','yourdomain.com','app.yourdomain.com'];
+    const CONFIG = {
+      PASSWORD_HINT: 'host123',
+      MAX_PER_DAY: 200,              // 🚦 per-day generate limit
+      MIN_SECONDS_BETWEEN: 200,      // ⏱ cooldown between clicks (s)
+      ALLOW_DAYS: 7                 // 🗓 trial/allow days (change here)
+    };
+
+    const $ = s => document.querySelector(s);
+    const pad = n => String(n).padStart(2,'0');
+    function setClock(){ const d=new Date(); $('#clock').textContent=`${pad(d.getHours())}:${pad(d.getMinutes())}`; }
+    setInterval(setClock, 1000); setClock();
+
+    // ===== Trial store =====
+    const TRIAL_KEY='first_use_date_v2';
+    function getFirstUseDate(){
+      let d = localStorage.getItem(TRIAL_KEY);
+      if(!d){ d = new Date().toISOString().slice(0,10); localStorage.setItem(TRIAL_KEY, d); }
+      return d;
+    }
+    function trialInfo(){
+      const start = new Date(getFirstUseDate());
+      const now   = new Date();
+      const used  = Math.floor((now - start)/(1000*60*60*24));
+      const left  = Math.max(0, CONFIG.ALLOW_DAYS - used);
+      return {used,left};
+    }
+    function enforceTrial(){
+      const {left} = trialInfo();
+      const pill = $('#trialPill');
+      if(left>0){
+        pill.style.display='inline-flex';
+        pill.textContent = `🗓 Trial: ${left} day${left===1?'':'s'} left`;
+        return true;
+      }
+      document.body.innerHTML =
+        `<div style="max-width:760px;margin:18vh auto;padding:16px;color:#e5e7eb">
+           <h2 style="color:#fca5a5;margin:0 0 8px">⛔ Trial expired</h2>
+           <p>Your ${CONFIG.ALLOW_DAYS}-day access has ended.</p>
+         </div>`;
+      return false;
+    }
+
+    // ===== Usage per day =====
+    function yyyy_mm_dd(){const d=new Date();return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;}
+    function getUsage(){ const k='usage_'+yyyy_mm_dd(); const v=+localStorage.getItem(k)||0; return {key:k, used:v}; }
+    function incUsage(n){ const u=getUsage(); localStorage.setItem(u.key, String(u.used+n)); refreshRemain(); }
+    function refreshRemain(){ const u=getUsage(); const left=Math.max(0, CONFIG.MAX_PER_DAY-u.used); $('#remain').textContent=`${left}/${CONFIG.MAX_PER_DAY}`; }
+
+    // ===== Cooldown =====
+    let lastActionAt=0;
+    function canRunNow(){
+      const secs=Math.floor((Date.now()-lastActionAt)/1000);
+      const need=CONFIG.MIN_SECONDS_BETWEEN-secs;
+      const p=$('#coolPill');
+      if(need>0){ p.style.display='inline-flex'; p.textContent=`⏱ Wait ${need}s`; return false; }
+      p.style.display='none'; return true;
+    }
+
+    /**************** Domain Lock + Gate ****************/
+    function hostOK(){
+      const h = location.hostname.toLowerCase();
+      return ALLOWED_HOSTS.includes(h);
+    }
+
+    // anti casual copy (basic)
+    document.addEventListener('contextmenu', e=>e.preventDefault());
+    document.onkeydown = e=>{
+      if (e.key === 'F12' || (e.ctrlKey && e.shiftKey && ['I','J','C'].includes(e.key))) e.preventDefault();
+    };
+
+    const GATE_KEY='sess_ok_v2', ATTEMPT_KEY='sess_attempts_v2', LOCK_UNTIL='sess_lock_until_v2';
+    function showGate(msg=''){ $('#gate').style.display='flex'; $('#gateMsg').textContent=msg; $('#pw').value=''; $('#pw').focus(); updateLeft(); }
+    function hideGate(){ $('#gate').style.display='none'; }
+    function isUnlocked(){ return sessionStorage.getItem(GATE_KEY)==='1'; }
+    function updateLeft(){
+      const left = 3 - (parseInt(sessionStorage.getItem(ATTEMPT_KEY)||'0',10));
+      $('#left').textContent = left;
+    }
+
+    async function deriveKey(pass, salt){
+      const enc = new TextEncoder();
+      const keyMaterial = await crypto.subtle.importKey('raw', enc.encode(pass), 'PBKDF2', false, ['deriveKey']);
+      return crypto.subtle.deriveKey(
+        { name:'PBKDF2', salt, iterations:100000, hash:'SHA-256' },
+        keyMaterial,
+        { name:'AES-GCM', length:256 },
+        false,
+        ['decrypt']
+      );
+    }
+
+    async function decryptCore(pass){
+      const b64 = $('#enc').textContent.trim();
+      if(!b64 || b64==='REPLACE_HERE_BASE64') throw new Error('Encrypted blob missing. Run packer.js');
+      const buf = Uint8Array.from(atob(b64), c=>c.charCodeAt(0));
+      const salt = buf.slice(0,16);
+      const iv   = buf.slice(16,28);
+      const tag  = buf.slice(28,44);
+      const data = buf.slice(44);
+      const joined = new Uint8Array(data.length + tag.length);
+      joined.set(data, 0); joined.set(tag, data.length);
+      const key = await deriveKey(pass, salt);
+      const plain = await crypto.subtle.decrypt({name:'AES-GCM', iv}, key, joined);
+      return new TextDecoder().decode(plain);
+    }
+
+    function attachCore(jsText){
+      const s = document.createElement('script');
+      s.type = 'text/javascript';
+      s.textContent = jsText;
+      document.head.appendChild(s);
+    }
+
+    async function tryLogin(){
+      if(!enforceTrial()) return;             // 🗓 Trial first
+      if(!hostOK()){ $('#gateMsg').textContent = 'Domain not allowed.'; return; }
+
+      const until = +sessionStorage.getItem(LOCK_UNTIL)||0;
+      if(Date.now()<until){ $('#gateMsg').textContent = 'Locked temporarily. Try later.'; return; }
+
+      const pass = $('#pw').value;
+      try{
+        const js = await decryptCore(pass);
+        attachCore(js);
+        sessionStorage.setItem(GATE_KEY,'1');
+        sessionStorage.removeItem(ATTEMPT_KEY);
+        hideGate();
+        if (window.initLockedApp) window.initLockedApp();
+        refreshRemain();
+      }catch(e){
+        let a = parseInt(sessionStorage.getItem(ATTEMPT_KEY)||'0',10)+1;
+        sessionStorage.setItem(ATTEMPT_KEY, String(a));
+        updateLeft();
+        if(a>=3){
+          sessionStorage.setItem(LOCK_UNTIL, String(Date.now()+60*1000));
+          $('#gateMsg').textContent = 'Too many attempts. Locked for 60s.';
+        }else{
+          $('#gateMsg').textContent = 'Wrong password. ' + CONFIG.PASSWORD_HINT;
+        }
+      }
+    }
+    function resetSession(){ sessionStorage.clear(); showGate('Session cleared'); }
+
+    // Wire gate buttons
+    $('#login').onclick = tryLogin;
+    $('#logout').onclick = resetSession;
+    $('#pw').addEventListener('keydown',e=>{ if(e.key==='Enter') tryLogin(); });
+
+    // Show gate on load (after trial banner)
+    if(enforceTrial()) showGate();
+
+    /*************** Public UI (non-sensitive) ***************/
+    window.renderSignals = function(signals){
+      const box = $('#sheet'); box.innerHTML='';
+      signals.forEach((s,idx)=>{
+        const div=document.createElement('div'); div.className='sig';
+        div.innerHTML = `
+          <h3>SIGNAL ${idx+1}${s.no ? ' (NO SIGNAL)' : ''}</h3>
+          <ul>
+            <li>⏰ <b>Main time:</b> ${s.time} ${s.backup?` | <b>Backup time:</b> ${s.backup}`:''}
+              ${s.delta!=null?` <span style="color:#9ca3af">(+${s.delta}m${s.band?` • ${s.band}`:''})</span>`:''}</li>
+            ${s.no ? `<li>❌ No Signal – min gap time didn’t land on a pair or between one.</li>` : `
+            <li>🎲 Target: <b>${s.targetsText ? s.targetsText : `${s.odd}x`}</b>${s.stretch?` • Stretch: ${s.stretch}`:''}</li>
+            <li>💥 Crash Prob: ~${s.crash}%</li>
+            <li>🔒 Confidence: ~${s.conf}%</li>
+            ${s.tag?`<li>📍 Match: <b>${s.tag}</b></li>`:''}`}
+          </ul>`;
+        box.appendChild(div);
+      });
+    };
+
+    window.copySignals = function(signals){
+      if(!signals.length){ alert('No signals'); return; }
+      const txt = signals.map((s,i)=>(
+`SIGNAL ${i+1}${s.no?' (NO SIGNAL)':''}
+⏰ Main time: ${s.time}${s.delta!=null?` (+${s.delta}m${s.band?` • ${s.band}`:''})`:''}
+${s.backup?`⏲️ Backup time: ${s.backup}\n`:''}${s.no?`❌ No Signal – min gap time didn’t land on a pair or between one.`:
+`🎲 Target: ${s.targetsText ? s.targetsText : (s.odd+'x')}${s.stretch?`  |  Stretch: ${s.stretch}`:''}
+💥 Crash Prob: ~${s.crash}%
+🔒 Confidence: ~${s.conf}%${s.tag?`\n📍 Match: ${s.tag}`:''}`}`
+      )).join("\n\n");
+      navigator.clipboard.writeText(txt).then(()=>alert('Copied 👍'));
+    };
+
+    // Buttons
+    $('#gen').onclick = ()=>{
+      if(!isUnlocked()) return showGate();
+      if(!enforceTrial()) return;
+      if(!canRunNow()) return;
+
+      // daily limit
+      const u=getUsage(); const left=CONFIG.MAX_PER_DAY - u.used;
+      if(left<=0){ alert('Daily limit reached. Try again tomorrow.'); return; }
+
+      // call into core
+      if (window.coreGenerate) {
+        window.coreGenerate();
+        incUsage(1);
+        lastActionAt = Date.now();
+      }
+    };
+    $('#clear').onclick= ()=>{ if(!isUnlocked()) return showGate(); if (window.coreClear) window.coreClear(); };
+    $('#copy').onclick = ()=>{ if(!isUnlocked()) return showGate(); if (window.coreCopy) window.coreCopy(); };
+
+    refreshRemain();
+  </script>
+</body>
+</html>
